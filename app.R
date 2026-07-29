@@ -9,7 +9,8 @@
 
 library(shiny)
 library(bslib)
-
+library(tidyverse)
+library(DT)
 
 #theme of the application
 my_theme <- bs_theme(
@@ -74,8 +75,8 @@ ui <- navbarPage(
         #input command of the data cleaning layout
         sidebarPanel(
           textInput(
-            inputId = "sample_type",
-            label = strong("Sample / Condition Name")
+            inputId = "project_title",
+            label = strong("Project title")
           ),
           p(strong("Note"), "Use underscores to separate words (e.g., IMCD3_lysate)."),
           h3(strong("FILTERING OPTIONS")),
@@ -88,7 +89,7 @@ ui <- navbarPage(
               "Only Identified by Site" = "site_only")
           ),
           sliderInput(
-            inputId = "unique_peptide",
+            inputId = "unique_peptides",
             label = "Minimum Unique Peptides",
             min = 0,
             max = 3,
@@ -96,7 +97,7 @@ ui <- navbarPage(
             step = 1
           ),
           radioButtons(
-            inputId = "Protein_choice",
+            inputId = "protein_choice",
             label = "Protein Group Resolution Strategy",
             choices = c(
               "Leader protein only (First accession)" = "first",
@@ -107,6 +108,15 @@ ui <- navbarPage(
             If multiple genes are present, all proteins are retained.",
             style = "font-size: 0.8em; color: #6c757d;"
           ),
+          radioButtons(
+            inputId = "table_mode",
+            label = "Table Format:",
+            choices = c(
+              "Light Table (Recommended)" = "light",
+              "Full Table (Keep all columns)" = "full"
+            ),
+            selected = "light"
+          ),
           hr(),
           actionButton(
             inputId = "apply_cleaning",
@@ -115,7 +125,12 @@ ui <- navbarPage(
           )
           ),
         mainPanel(
-          
+          div(
+            style = "display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;",
+            h4("Filtered and Cleaned Table", style = "margin: 0;"),
+            downloadButton("download_cleaned_data", "Download Cleaned CSV 📥", class = "btn-success"),
+          DT::DTOutput("cleaned_table")
+          )
         )
       )
       )
@@ -177,6 +192,7 @@ server <- function(input, output, session) {
   
   #Protein Resolution strategy
   protein_resolution <- reactive({
+    req(protein_filter())
     df <- protein_filter()
     
     if (input$protein_choice == "first") {
@@ -210,9 +226,55 @@ server <- function(input, output, session) {
     }
     return(df) 
   })
-  
-   # Command for the raw data preview
+  #blocco per input tra light/full table
+  final_data <- reactive({
+    req(protein_resolution())
+    df <- protein_resolution() 
     
+    if(input$table_mode == "light") {
+      df <- df |> 
+      dplyr::select(
+        protein_id,
+        gene_names,
+        unique_peptides,
+        dplyr::starts_with("lfq_intensity_")
+      ) |> 
+      dplyr::rename_with(~ sub("lfq_intensity_", "", .x), dplyr::starts_with("lfq_intensity_"))
+    } else {
+      df
+    }
+    return(df)
+  })
+  #visualization of the cleaned table
+  output$cleaned_table <- DT::renderDT({
+    
+    req(final_data())
+    
+    DT::datatable(
+      final_data(),
+      options = list(pageLength = 10, scrollX = TRUE),
+      rownames = FALSE
+    )
+  })
+  #=============================
+  # Download Handler
+  #=============================
+  output$download_cleaned_data <- downloadHandler(
+    filename = function() {
+     #name of the project
+      proj_title <- if (nzchar(input$sample_type)) {
+        gsub("[^A-Za-z0-9_]", "_", input$sample_type)
+      } else {
+        "project"
+      }
+      
+      # adding a fixed string for each type of table
+      paste0(proj_title, "_filtered_table_", Sys.Date(), ".csv")
+    },
+    content = function(file) {
+      readr::write_csv(final_data(), file)
+    }
+  )
   
 }
 
